@@ -40,6 +40,27 @@ python3 dvpkg.py mirror -f annual_2026 -o /srv/dvelop-feed
 Setup ihn als Offline-Quelle (`/OFFLINEINSTALLATION /SOURCE="…"`) annimmt, ist
 noch nicht getestet.
 
+## PowerShell-Variante (`dvpkg.ps1`)
+
+Gleiche Befehle, ohne Python. Läuft mit Windows PowerShell 5.1 (Windows 10/11,
+Server 2016+) und PowerShell 7. Nutzt den Windows-Proxy mit der Anmeldung des
+angemeldeten Benutzers.
+
+```powershell
+Unblock-File .\dvpkg.ps1   # einmalig, falls die Datei aus dem Internet geladen wurde
+.\dvpkg.ps1 feeds
+.\dvpkg.ps1 list -Feed annual_2026 -Grep identity
+.\dvpkg.ps1 download -Feed annual_2026 actions -Deps -Out C:\ddp
+.\dvpkg.ps1 diff -Feed annual_2026 -Out D:\dvelop-feed
+.\dvpkg.ps1 mirror -Feed annual_2026 -Out D:\dvelop-feed -Only identityprovider,actions
+```
+
+Blockiert die Ausführungsrichtlinie Skripte:
+
+```powershell
+powershell.exe -ExecutionPolicy Bypass -File .\dvpkg.ps1 feeds
+```
+
 ## Weboberfläche (`web/`)
 
 `web/index.html` ist eine einzelne statische Seite: Kanal wählen, Produkte oder
