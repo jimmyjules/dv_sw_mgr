@@ -40,6 +40,13 @@ python3 dvpkg.py mirror -f annual_2026 -o /srv/dvelop-feed
 Setup ihn als Offline-Quelle (`/OFFLINEINSTALLATION /SOURCE="…"`) annimmt, ist
 noch nicht getestet.
 
+## Download
+
+Fertige Dateien gibt es unter **Releases**. Für Windows `dvpkg-<version>-windows.zip`
+entpacken und `dvpkg feeds` aufrufen (cmd oder PowerShell).
+
+Neues Release: Tag `vX.Y.Z` pushen, die GitHub Action baut es.
+
 ## PowerShell-Variante (`dvpkg.ps1`)
 
 Gleiche Befehle, ohne Python. Läuft mit Windows PowerShell 5.1 (Windows 10/11,
@@ -55,7 +62,7 @@ Unblock-File .\dvpkg.ps1   # einmalig, falls die Datei aus dem Internet geladen 
 .\dvpkg.ps1 mirror -Feed annual_2026 -Out D:\dvelop-feed -Only identityprovider,actions
 ```
 
-Blockiert die Ausführungsrichtlinie Skripte:
+Blockiert die Ausführungsrichtlinie Skripte, nimm `dvpkg.cmd` (gleiche Parameter) oder:
 
 ```powershell
 powershell.exe -ExecutionPolicy Bypass -File .\dvpkg.ps1 feeds

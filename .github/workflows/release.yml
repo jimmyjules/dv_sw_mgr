@@ -1,0 +1,46 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build assets
+        run: |
+          set -e
+          V="${GITHUB_REF_NAME}"
+          mkdir -p dist/win dist/web
+          cp dvpkg.ps1 dvpkg.cmd README.md dist/win/
+          cp web/index.html web/snapshot.json web/snapshot.py dist/web/
+          (cd dist/win && zip -q -9 "../dvpkg-${V}-windows.zip" *)
+          (cd dist/web && zip -q -9 "../dvpkg-${V}-web.zip" *)
+          cp dvpkg.ps1 dvpkg.py dist/
+          (cd dist && sha256sum *.zip dvpkg.ps1 dvpkg.py > SHA256SUMS.txt)
+
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          V="${GITHUB_REF_NAME}"
+          cat > notes.md <<NOTES
+          **Windows (ohne Python):** \`dvpkg-${V}-windows.zip\` entpacken, dann z. B. \`dvpkg feeds\` in cmd oder PowerShell.
+
+          | Datei | Inhalt |
+          |---|---|
+          | \`dvpkg-${V}-windows.zip\` | \`dvpkg.ps1\`, \`dvpkg.cmd\` (Starter ohne Execution-Policy-Probleme), README |
+          | \`dvpkg.ps1\` | PowerShell-Skript einzeln (PowerShell 5.1 / 7) |
+          | \`dvpkg.py\` | Python-Variante (Linux, macOS, Windows mit Python 3.8+) |
+          | \`dvpkg-${V}-web.zip\` | Weboberfläche zum Selbsthosten |
+          | \`SHA256SUMS.txt\` | Prüfsummen |
+          NOTES
+          sed -i 's/^          //' notes.md
+          gh release create "$V" --title "dvpkg $V" --notes-file notes.md \
+            dist/dvpkg-${V}-windows.zip dist/dvpkg-${V}-web.zip dist/dvpkg.ps1 dist/dvpkg.py dist/SHA256SUMS.txt
