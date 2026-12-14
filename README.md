@@ -59,9 +59,23 @@ Für die Aufgabenplanung: Programm `C:\Pfad\dvpkg.cmd`, Argumente z. B.
 `mirror -f annual_2026 -o D:\dvelop-feed --only identityprovider actions`.
 
 **Proxy:** Python übernimmt den in Windows eingetragenen Proxy automatisch.
-Verlangt der Proxy eine Anmeldung, die Umgebungsvariable setzen:
-`set HTTPS_PROXY=http://benutzer:passwort@proxy.firma.local:8080`
-(NTLM/Kerberos-Anmeldung am Proxy unterstützt Python ohne Zusatzpakete nicht).
+Verlangt der Proxy eine Anmeldung (Fehler 407), die Zugangsdaten einmalig in der
+Windows-Anmeldeinformationsverwaltung hinterlegen. Das Passwort wird verdeckt
+abgefragt und verschlüsselt an dein Windows-Konto gebunden gespeichert:
+
+```bat
+cmdkey /generic:dvpkg-proxy /user:DOMAIN\benutzername /pass
+```
+
+dvpkg liest den Eintrag `dvpkg-proxy` bei jedem Lauf selbst aus. Prüfen mit
+`cmdkey /list:dvpkg-proxy`, entfernen mit `cmdkey /delete:dvpkg-proxy`.
+Anderer Eintragsname: Umgebungsvariable `DVPKG_PROXY_CRED`.
+
+Das funktioniert für Proxys mit Basic-Anmeldung. Meldet der Proxy nur per
+NTLM/Kerberos an, hilft ein lokaler Vermittler wie `px`.
+
+Ist der Proxy nur über ein PAC-Skript konfiguriert, findet Python ihn nicht.
+Dann Proxy-Adresse ohne Passwort setzen: `set HTTPS_PROXY=http://proxy.firma.local:8080`.
 
 ## Release erstellen
 

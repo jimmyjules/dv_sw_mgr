@@ -13,10 +13,80 @@ Usage examples:
   dvpkg.py mirror -f annual_2026 -o /srv/dvelop-feed      # full local feed
   dvpkg.py diff -f annual_2026 -o /srv/dvelop-feed         # what changed upstream
 """
-import argparse, json, os, sys, urllib.request, urllib.error
+import argparse, json, os, sys, urllib.parse, urllib.request, urllib.error
 
 BASE = os.environ.get("DVPKG_BASE", "https://repository.d-velop.de")
-UA = "dvpkg/0.1"
+UA = "dvpkg/0.2"
+# Name of the Windows Credential Manager entry holding the proxy login.
+# Create it once with:  cmdkey /generic:dvpkg-proxy /user:DOMAIN\name /pass
+CRED_TARGET = os.environ.get("DVPKG_PROXY_CRED", "dvpkg-proxy")
+
+
+def win_credential(target):
+    """Return (user, password) of a generic Windows credential, or None.
+
+    Reads the Windows Credential Manager (DPAPI-encrypted, per user) via
+    CredReadW, so the password is never stored in a file or variable.
+    """
+    if os.name != "nt":
+        return None
+    import ctypes
+    from ctypes import wintypes
+
+    class CREDENTIAL(ctypes.Structure):
+        _fields_ = [("Flags", wintypes.DWORD), ("Type", wintypes.DWORD),
+                    ("TargetName", wintypes.LPWSTR), ("Comment", wintypes.LPWSTR),
+                    ("LastWritten", wintypes.FILETIME),
+                    ("CredentialBlobSize", wintypes.DWORD),
+                    ("CredentialBlob", ctypes.POINTER(ctypes.c_ubyte)),
+                    ("Persist", wintypes.DWORD), ("AttributeCount", wintypes.DWORD),
+                    ("Attributes", ctypes.c_void_p), ("TargetAlias", wintypes.LPWSTR),
+                    ("UserName", wintypes.LPWSTR)]
+
+    advapi = ctypes.WinDLL("advapi32", use_last_error=True)
+    advapi.CredReadW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD,
+                                 ctypes.POINTER(ctypes.POINTER(CREDENTIAL))]
+    advapi.CredReadW.restype = wintypes.BOOL
+    advapi.CredFree.argtypes = [ctypes.c_void_p]
+    pcred = ctypes.POINTER(CREDENTIAL)()
+    if not advapi.CredReadW(target, 1, 0, ctypes.byref(pcred)):  # 1 = CRED_TYPE_GENERIC
+        return None
+    try:
+        c = pcred.contents
+        pw = ctypes.string_at(c.CredentialBlob, c.CredentialBlobSize).decode("utf-16-le")
+        return c.UserName or "", pw
+    finally:
+        advapi.CredFree(pcred)
+
+
+def with_login(proxy_url, cred):
+    """Insert user:password into a proxy URL that has no login yet."""
+    if "://" not in proxy_url:
+        proxy_url = "http://" + proxy_url
+    u = urllib.parse.urlsplit(proxy_url)
+    if u.username or not cred:
+        return proxy_url
+    user, pw = (urllib.parse.quote(x, safe="") for x in cred)
+    return urllib.parse.urlunsplit((u.scheme, f"{user}:{pw}@{u.netloc}", u.path, u.query, u.fragment))
+
+
+def build_opener(cred_reader=win_credential):
+    """Opener using the system proxy (env vars or Windows settings) plus stored login."""
+    proxies = urllib.request.getproxies()
+    cred = cred_reader(CRED_TARGET) if proxies else None
+    if cred:
+        proxies = {k: (v if k == "no" else with_login(v, cred)) for k, v in proxies.items()}
+    return urllib.request.build_opener(urllib.request.ProxyHandler(proxies)), bool(cred)
+
+
+_OPENER = None
+
+
+def opener():
+    global _OPENER
+    if _OPENER is None:
+        _OPENER = build_opener()
+    return _OPENER[0]
 
 
 def fetch(url, dest=None, extra_headers=None):
@@ -24,7 +94,7 @@ def fetch(url, dest=None, extra_headers=None):
     serial = os.environ.get("DV_SERIAL")  # the official loader sends this header
     if serial:
         req.add_header("x-dv-serial", serial)
-    with urllib.request.urlopen(req, timeout=60) as r:
+    with opener().open(req, timeout=60) as r:
         if dest is None:
             return r.read()
         tmp = dest + ".part"
@@ -186,7 +256,20 @@ def main():
     try:
         a.fn(a)
     except urllib.error.HTTPError as e:
+        if e.code == 407:
+            sys.exit(PROXY_HINT)
         sys.exit(f"HTTP {e.code} for {e.url}")
+    except urllib.error.URLError as e:
+        if "407" in str(e.reason):
+            sys.exit(PROXY_HINT)
+        sys.exit(f"connection failed: {e.reason}")
+
+
+PROXY_HINT = (
+    "Der Proxy verlangt eine Anmeldung (HTTP 407).\n"
+    "Einmalig im Windows-Anmeldespeicher hinterlegen (Passwort wird verdeckt abgefragt):\n"
+    f"  cmdkey /generic:{CRED_TARGET} /user:DOMAIN\\benutzername /pass\n"
+    "Danach den Befehl erneut ausfuehren. Pruefen mit: cmdkey /list:" + CRED_TARGET)
 
 
 if __name__ == "__main__":
