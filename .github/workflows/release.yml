@@ -2,6 +2,8 @@ name: Release
 
 on:
   push:
+    branches: [main]
+    paths: [VERSION]
     tags: ["v*"]
 
 permissions:
@@ -13,10 +15,20 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Determine version
+        id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then V="$GITHUB_REF_NAME"; else V="v$(tr -d '[:space:]' < VERSION)"; fi
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          if gh release view "$V" >/dev/null 2>&1; then echo "exists=true" >> "$GITHUB_OUTPUT"; echo "Release $V exists, skipping"; fi
+
       - name: Build assets
+        if: steps.v.outputs.exists != 'true'
         run: |
           set -e
-          V="${GITHUB_REF_NAME}"
+          V="${{ steps.v.outputs.version }}"
           mkdir -p dist/win dist/web
           cp dvpkg.ps1 dvpkg.cmd README.md dist/win/
           cp web/index.html web/snapshot.json web/snapshot.py dist/web/
@@ -26,10 +38,11 @@ jobs:
           (cd dist && sha256sum *.zip dvpkg.ps1 dvpkg.py > SHA256SUMS.txt)
 
       - name: Create release
+        if: steps.v.outputs.exists != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          V="${GITHUB_REF_NAME}"
+          V="${{ steps.v.outputs.version }}"
           cat > notes.md <<NOTES
           **Windows (ohne Python):** \`dvpkg-${V}-windows.zip\` entpacken, dann z. B. \`dvpkg feeds\` in cmd oder PowerShell.
 
@@ -42,5 +55,5 @@ jobs:
           | \`SHA256SUMS.txt\` | Prüfsummen |
           NOTES
           sed -i 's/^          //' notes.md
-          gh release create "$V" --title "dvpkg $V" --notes-file notes.md \
+          gh release create "$V" --target "$GITHUB_SHA" --title "dvpkg $V" --notes-file notes.md \
             dist/dvpkg-${V}-windows.zip dist/dvpkg-${V}-web.zip dist/dvpkg.ps1 dist/dvpkg.py dist/SHA256SUMS.txt

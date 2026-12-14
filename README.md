@@ -45,7 +45,8 @@ noch nicht getestet.
 Fertige Dateien gibt es unter **Releases**. Für Windows `dvpkg-<version>-windows.zip`
 entpacken und `dvpkg feeds` aufrufen (cmd oder PowerShell).
 
-Neues Release: Tag `vX.Y.Z` pushen, die GitHub Action baut es.
+Neues Release: Versionsnummer in `VERSION` erhöhen und auf `main` pushen
+(oder einen Tag `vX.Y.Z` pushen). Die GitHub Action baut Tag und Release.
 
 ## PowerShell-Variante (`dvpkg.ps1`)
 
