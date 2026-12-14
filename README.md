@@ -40,34 +40,33 @@ python3 dvpkg.py mirror -f annual_2026 -o /srv/dvelop-feed
 Setup ihn als Offline-Quelle (`/OFFLINEINSTALLATION /SOURCE="…"`) annimmt, ist
 noch nicht getestet.
 
-## Download
+## Windows
 
-Fertige Dateien gibt es unter **Releases**. Für Windows `dvpkg-<version>-windows.zip`
-entpacken und `dvpkg feeds` aufrufen (cmd oder PowerShell).
+Voraussetzung: Python ab 3.8 (python.org oder Microsoft Store), keine weiteren Pakete.
 
-Neues Release: Versionsnummer in `VERSION` erhöhen und auf `main` pushen
-(oder einen Tag `vX.Y.Z` pushen). Die GitHub Action baut Tag und Release.
+1. Unter **Releases** `dvpkg-<version>-windows.zip` laden und entpacken.
+2. In cmd oder PowerShell im entpackten Ordner:
 
-## PowerShell-Variante (`dvpkg.ps1`)
-
-Gleiche Befehle, ohne Python. Läuft mit Windows PowerShell 5.1 (Windows 10/11,
-Server 2016+) und PowerShell 7. Nutzt den Windows-Proxy mit der Anmeldung des
-angemeldeten Benutzers.
-
-```powershell
-Unblock-File .\dvpkg.ps1   # einmalig, falls die Datei aus dem Internet geladen wurde
-.\dvpkg.ps1 feeds
-.\dvpkg.ps1 list -Feed annual_2026 -Grep identity
-.\dvpkg.ps1 download -Feed annual_2026 actions -Deps -Out C:\ddp
-.\dvpkg.ps1 diff -Feed annual_2026 -Out D:\dvelop-feed
-.\dvpkg.ps1 mirror -Feed annual_2026 -Out D:\dvelop-feed -Only identityprovider,actions
+```bat
+dvpkg feeds
+dvpkg list -f annual_2026 -g identity
+dvpkg download -f annual_2026 identityprovider --deps -o C:\ddp
+dvpkg mirror -f annual_2026 -o D:\dvelop-feed --only identityprovider actions
 ```
 
-Blockiert die Ausführungsrichtlinie Skripte, nimm `dvpkg.cmd` (gleiche Parameter) oder:
+`dvpkg.cmd` startet `dvpkg.py` mit dem `py`-Launcher oder `python.exe`.
+Für die Aufgabenplanung: Programm `C:\Pfad\dvpkg.cmd`, Argumente z. B.
+`mirror -f annual_2026 -o D:\dvelop-feed --only identityprovider actions`.
 
-```powershell
-powershell.exe -ExecutionPolicy Bypass -File .\dvpkg.ps1 feeds
-```
+**Proxy:** Python übernimmt den in Windows eingetragenen Proxy automatisch.
+Verlangt der Proxy eine Anmeldung, die Umgebungsvariable setzen:
+`set HTTPS_PROXY=http://benutzer:passwort@proxy.firma.local:8080`
+(NTLM/Kerberos-Anmeldung am Proxy unterstützt Python ohne Zusatzpakete nicht).
+
+## Release erstellen
+
+Versionsnummer in `VERSION` erhöhen und auf `main` pushen (oder einen Tag
+`vX.Y.Z` pushen). Die GitHub Action baut Tag und Release.
 
 ## Weboberfläche (`web/`)
 

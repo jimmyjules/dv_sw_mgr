@@ -89,7 +89,7 @@ def download(feed, p, outdir):
     if is_current(p, path):
         print(f"= {p['id']} {p['version']} (up to date)")
         return False
-    print(f"↓ {p['id']} {p['version']} ({p.get('packagesize', 0)/1e6:.1f} MB)")
+    print(f"v {p['id']} {p['version']} ({p.get('packagesize', 0)/1e6:.1f} MB)")
     fetch(f"{BASE}/{feed}/{p['package']}", path)
     return True
 
