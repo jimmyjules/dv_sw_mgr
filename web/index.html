@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DDP-Paketauswahl</title>
+<meta name="claude:search" content="Werkzeug zum Zusammenklicken von Softwarepaketen aus einem öffentlichen Paket-Repository. Man wählt einen Release-Kanal, Produkte oder Einzelpakete, die Abhängigkeiten werden automatisch aufgelöst und Gesamtgröße, Download-Links sowie ein fertiger CLI- oder curl-Befehl angezeigt. Schlichtes Layout in Weiß, Schwarz und Betongrau mit gelber Hervorhebung, ähnlich einem Paketmanager-Frontend.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;700&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#1a1a19);--ink:light-dark(#111,#ecece8);--mut:light-dark(#5c5c58,#a3a39e);--pl:light-dark(#d8d8d4,#2a2a28);--pl2:light-dark(#efefec,#232322);--ln:light-dark(#c4c4bf,#3a3a37);--y:#ffe600;--yk:#111}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.5 "Hanken Grotesk",system-ui,sans-serif;overflow-x:clip}
+.band{padding-inline:max(4vw,16px)}
+header{padding-block:28px 18px;display:flex;flex-wrap:wrap;gap:12px 32px;align-items:end;justify-content:space-between}
+h1{font-size:clamp(32px,4.4vw,46px);line-height:1.05;font-weight:500;margin:0;letter-spacing:-.01em}
+.src{color:var(--mut);font-size:14px;margin:6px 0 0}
+.src b{color:var(--ink);font-weight:500}
+.feeds{display:flex;flex-wrap:wrap;gap:6px}
+button,.btn{font:inherit;font-size:15px;color:var(--ink);background:var(--pl2);border:1px solid var(--ln);border-radius:4px;min-height:44px;padding:0 16px;cursor:pointer;text-decoration:none;display:inline-flex;align-items:center;gap:8px}
+button:hover,.btn:hover{border-color:var(--ink)}
+button:focus-visible,input:focus-visible,.btn:focus-visible,a:focus-visible{outline:3px solid var(--y);outline-offset:2px}
+.feeds button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+main{display:grid;grid-template-columns:minmax(0,1fr) minmax(300px,400px);gap:0;border-top:1px solid var(--ln)}
+@media(max-width:860px){main{grid-template-columns:minmax(0,1fr)}}
+.pick{padding-block:22px 40px}
+.cart{background:var(--pl);padding-block:22px 40px}
+@media(min-width:861px){.cart>div{position:sticky;top:16px}}
+h2{font-size:15px;font-weight:700;margin:0 0 10px}
+.prods{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:26px;max-height:196px;overflow:auto;padding:2px}
+.chip{font-size:14px;min-height:36px;padding:0 12px;border-radius:18px;background:transparent}
+.chip[aria-pressed=true]{background:var(--y);color:var(--yk);border-color:var(--y)}
+.tools{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:10px}
+input[type=search]{font:inherit;font-size:16px;color:var(--ink);background:var(--bg);border:1px solid var(--ln);border-radius:4px;min-height:44px;padding:0 12px;flex:1 1 220px}
+label.tg{font-size:14px;color:var(--mut);display:flex;gap:6px;align-items:center;min-height:44px}
+.list{border-top:1px solid var(--ink)}
+.row{display:grid;grid-template-columns:28px minmax(0,1fr) auto;gap:4px 12px;align-items:center;padding:10px 4px;border-bottom:1px solid var(--ln);cursor:pointer}
+.row:hover{background:var(--pl2)}
+.row input{width:20px;height:20px;accent-color:#111;margin:0}
+.row .nm{font-weight:500}
+.row .id{color:var(--mut);font-size:13px}
+.row .ds{grid-column:2/4;color:var(--mut);font-size:14px;margin-top:-2px}
+.row .sz{font-variant-numeric:tabular-nums;font-size:14px;text-align:right;white-space:nowrap}
+.row .vr{font-size:13px;color:var(--mut)}
+.bar{grid-column:2/4;height:3px;background:var(--pl2)}.bar i{display:block;height:100%;background:var(--ink);opacity:.55}
+.row.dep{background:linear-gradient(90deg,color-mix(in srgb,var(--y) 28%,transparent),transparent 60%)}
+.tag{font-size:12px;padding:1px 7px;border-radius:9px;background:var(--y);color:var(--yk);margin-left:6px;vertical-align:1px}
+.big{font-size:clamp(44px,6vw,64px);line-height:1;font-weight:300;letter-spacing:-.02em;margin:4px 0 4px}
+.big small{font-size:.4em;font-weight:500;margin-left:4px}
+.sub{color:var(--mut);font-size:14px;margin:0 0 18px}
+.hl{background:var(--y);color:var(--yk);padding:0 4px}
+.sel{list-style:none;padding:0;margin:0 0 20px;max-height:300px;overflow:auto;border-top:1px solid var(--ln)}
+.sel li{display:flex;justify-content:space-between;gap:10px;padding:7px 0;border-bottom:1px solid var(--ln);font-size:14px}
+.sel a{color:var(--ink)}
+.sel .d{color:var(--mut)}
+.empty{color:var(--mut);font-size:15px;padding:16px 0}
+.tabs{display:flex;gap:0;margin-bottom:-1px}
+.tabs button{border-radius:4px 4px 0 0;min-height:40px;font-size:14px;background:transparent;border-color:transparent}
+.tabs button[aria-selected=true]{background:var(--bg);border-color:var(--ln);border-bottom-color:var(--bg)}
+pre{background:var(--bg);border:1px solid var(--ln);border-radius:0 4px 4px 4px;padding:12px;margin:0 0 10px;font-size:13px;line-height:1.45;max-height:220px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
+.acts{display:flex;flex-wrap:wrap;gap:8px}
+.note{font-size:13px;color:var(--mut);margin-top:18px}
+.note code{font-size:12px}
+@media(prefers-reduced-motion:no-preference){.row,button{transition:background .12s,border-color .12s}}
+</style>
+</head>
+<body>
+<header class="band">
+  <div>
+    <h1>DDP-Paketauswahl</h1>
+    <p class="src" id="src">Lade Paketindex …</p>
+  </div>
+  <div class="feeds" id="feeds" role="group" aria-label="Release-Kanal"></div>
+</header>
+<main>
+  <section class="pick band">
+    <h2>Produkte</h2>
+    <div class="prods" id="prods"></div>
+    <h2>Pakete</h2>
+    <div class="tools">
+      <input type="search" id="q" placeholder="Paket suchen (Name, ID, Beschreibung)" autocomplete="off">
+      <label class="tg"><input type="checkbox" id="onlysel"> nur Auswahl</label>
+      <button id="clear" type="button">Auswahl leeren</button>
+    </div>
+    <div class="list" id="list"></div>
+  </section>
+  <aside class="cart band">
+    <div>
+      <h2>Download</h2>
+      <div class="big" id="total">0<small>MB</small></div>
+      <p class="sub" id="sum">Noch nichts ausgewählt.</p>
+      <ul class="sel" id="sel"></ul>
+      <div class="tabs" role="tablist">
+        <button role="tab" id="t-cli" aria-selected="true" type="button">dvpkg</button>
+        <button role="tab" id="t-sh" aria-selected="false" type="button">curl</button>
+        <button role="tab" id="t-url" aria-selected="false" type="button">URLs</button>
+      </div>
+      <pre id="code"></pre>
+      <div class="acts"><button id="copy" type="button">Kopieren</button></div>
+      <p class="note">Abhängigkeiten werden automatisch ergänzt und <span class="hl">gelb</span> markiert. Die Links öffnen den Download direkt beim Hersteller-Repository.</p>
+    </div>
+  </aside>
+</main>
+<script>
+{
+const BASE='https://repository.d-velop.de';
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const mb=b=>(b||0)/1e6;
+const fmt=n=>n>=1000?(n/1000).toLocaleString('de-DE',{maximumFractionDigits:2})+' GB':n.toLocaleString('de-DE',{maximumFractionDigits:n<10?1:0})+' MB';
+let S={feeds:[],data:{},live:false,taken:''},feed=null,sel=new Set(),prodSel=new Set(),tab='cli',q='';
+const store={get(k){try{return JSON.parse(localStorage.getItem(k))}catch{return null}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch{}}};
+
+async function j(u){const r=await fetch(u,{cache:'no-cache'});if(!r.ok)throw new Error(r.status);return r.json()}
+async function loadLive(){
+  const feeds=await j(BASE+'/feeds.json'),data={};
+  await Promise.all(feeds.map(async f=>{
+    const p=f.Source.replace(/\/$/,'').split('/').pop();
+    const [pk,pr]=await Promise.all([j(`${BASE}/${p}/packages.json`),j(`${BASE}/${p}/products.json`).catch(()=>[])]);
+    data[f.Id]={packages:pk.Packages,products:pr};
+  }));
+  return {feeds,data,live:true,taken:new Date().toLocaleString('de-DE')};
+}
+async function load(){
+  try{S=await loadLive()}catch(e){S={...await j('snapshot.json'),live:false}}
+  const saved=store.get('ddp.feed');
+  feed=S.feeds.some(f=>f.Id===saved)?saved:S.feeds[0].Id;
+  $('src').innerHTML=S.live?`<b>Live</b> von repository.d-velop.de · ${esc(S.taken)}`:`<b>Snapshot</b> vom ${esc(S.taken)} · live, sobald die Datei auf einem eigenen Webserver liegt`;
+  renderFeeds();switchFeed(feed);
+}
+const D=()=>S.data[feed];
+const pkMap=()=>Object.fromEntries(D().packages.map(p=>[p.id,p]));
+const feedPath=()=>S.feeds.find(f=>f.Id===feed).Source.replace(/\/$/,'');
+
+function resolve(ids){
+  const m=pkMap(),out=[],seen=new Set();
+  const walk=i=>{if(seen.has(i))return;seen.add(i);const p=m[i];if(!p)return;(p.dependencies||[]).forEach(d=>walk(d.id));out.push(i)};
+  ids.forEach(walk);return out;
+}
+function renderFeeds(){
+  $('feeds').innerHTML=S.feeds.map(f=>`<button type="button" data-f="${esc(f.Id)}" aria-pressed="${f.Id===feed}">${esc(f.Name)}</button>`).join('');
+}
+function switchFeed(id){
+  feed=id;store.set('ddp.feed',id);
+  const s=store.get('ddp.sel.'+id)||{};const m=pkMap();
+  sel=new Set((s.p||[]).filter(i=>m[i]));prodSel=new Set(s.r||[]);
+  renderFeeds();renderProds();render();
+}
+function save(){store.set('ddp.sel.'+feed,{p:[...sel],r:[...prodSel]})}
+function renderProds(){
+  const pr=[...D().products].sort((a,b)=>a.Name.localeCompare(b.Name));
+  $('prods').innerHTML=pr.length?pr.map(p=>`<button type="button" class="chip" data-r="${esc(p.Id)}" aria-pressed="${prodSel.has(p.Id)}" title="${esc(p.Description)}">${esc(p.Name)}</button>`).join(''):'<span class="empty">Dieser Kanal hat keine Produktliste.</span>';
+}
+function chosen(){
+  const ids=new Set(sel);
+  D().products.filter(p=>prodSel.has(p.Id)).forEach(p=>p.Packages.forEach(x=>ids.add(x.Id)));
+  return ids;
+}
+function render(){
+  const m=pkMap(),ch=chosen(),all=resolve([...ch]),deps=new Set(all.filter(i=>!ch.has(i)));
+  const max=Math.max(...D().packages.map(p=>p.packagesize||0));
+  const ql=q.toLowerCase(),only=$('onlysel').checked;
+  const rows=[...D().packages].sort((a,b)=>(a.name||a.id).localeCompare(b.name||b.id)).filter(p=>{
+    if(only&&!ch.has(p.id)&&!deps.has(p.id))return false;
+    return !ql||[p.id,p.name,p.description,p['description-de']].some(x=>(x||'').toLowerCase().includes(ql));
+  });
+  $('list').innerHTML=rows.length?rows.map(p=>{
+    const on=ch.has(p.id),dp=deps.has(p.id),viaProd=on&&!sel.has(p.id);
+    return `<label class="row${dp?' dep':''}"><input type="checkbox" data-p="${esc(p.id)}" ${on||dp?'checked':''} ${dp||viaProd?'disabled':''}>
+<span><span class="nm">${esc(p.name||p.id)}</span>${dp?'<span class="tag">Abhängigkeit</span>':''}${viaProd?'<span class="tag">Produkt</span>':''} <span class="id">${esc(p.id)}</span></span>
+<span class="sz">${fmt(mb(p.packagesize))}<br><span class="vr">${esc(p.version)}</span></span>
+${p['description-de']||p.description?`<span class="ds">${esc(p['description-de']||p.description)}</span>`:''}
+<span class="bar"><i style="width:${((p.packagesize||0)/max*100).toFixed(1)}%"></i></span></label>`}).join(''):'<p class="empty">Keine Pakete gefunden.</p>';
+  const tot=all.reduce((s,i)=>s+mb(m[i]?.packagesize),0),inst=all.reduce((s,i)=>s+mb(m[i]?.installsize),0);
+  const [n,u]=fmt(tot).split(' ');
+  $('total').innerHTML=`${esc(n)}<small>${u}</small>`;
+  $('sum').innerHTML=all.length?`${all.length} Pakete, davon <span class="hl">${deps.size} Abhängigkeiten</span> · installiert ca. ${esc(fmt(inst))}`:'Noch nichts ausgewählt.';
+  const fp=feedPath();
+  $('sel').innerHTML=all.map(i=>`<li><a href="${esc(fp+'/'+(m[i]?.package||i+'.ddp'))}" target="_blank" rel="noopener">${esc(m[i]?.name||i)}</a><span class="${deps.has(i)?'d':''}">${esc(fmt(mb(m[i]?.packagesize)))}</span></li>`).join('');
+  renderCode(all,[...ch]);
+}
+function renderCode(all,roots){
+  const m=pkMap(),fp=feedPath(),fid=fp.split('/').pop();
+  let t='';
+  if(!all.length)t='# Pakete links auswählen';
+  else if(tab==='cli')t=`python3 dvpkg.py download -f ${fid} --deps -o ./ddp \\\n  ${roots.sort().join(' ')}`;
+  else if(tab==='sh')t='mkdir -p ddp && cd ddp\n'+all.map(i=>`curl -fLO ${fp}/${m[i]?.package||i+'.ddp'}`).join('\n');
+  else t=all.map(i=>`${fp}/${m[i]?.package||i+'.ddp'}`).join('\n');
+  $('code').textContent=t;
+}
+document.addEventListener('click',e=>{
+  const f=e.target.closest('[data-f]');if(f){switchFeed(f.dataset.f);return}
+  const r=e.target.closest('[data-r]');if(r){const id=r.dataset.r;prodSel.has(id)?prodSel.delete(id):prodSel.add(id);r.setAttribute('aria-pressed',prodSel.has(id));save();render();return}
+  const t=e.target.closest('[role=tab]');if(t){tab=t.id.slice(2);document.querySelectorAll('[role=tab]').forEach(b=>b.setAttribute('aria-selected',b===t));render()}
+});
+$('list').addEventListener('change',e=>{const id=e.target.dataset.p;if(!id)return;e.target.checked?sel.add(id):sel.delete(id);save();render()});
+$('q').addEventListener('input',e=>{q=e.target.value;render()});
+$('onlysel').addEventListener('change',render);
+$('clear').addEventListener('click',()=>{sel.clear();prodSel.clear();save();renderProds();render()});
+$('copy').addEventListener('click',async()=>{const b=$('copy');try{await navigator.clipboard.writeText($('code').textContent);b.textContent='Kopiert'}catch{b.textContent='Bitte manuell markieren'}setTimeout(()=>b.textContent='Kopieren',1600)});
+load().catch(e=>{$('src').textContent='Paketindex konnte nicht geladen werden: '+e.message});
+}
+</script>
+</body>
+</html>
