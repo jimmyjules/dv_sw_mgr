@@ -58,24 +58,34 @@ dvpkg mirror -f annual_2026 -o D:\dvelop-feed --only identityprovider actions
 Für die Aufgabenplanung: Programm `C:\Pfad\dvpkg.cmd`, Argumente z. B.
 `mirror -f annual_2026 -o D:\dvelop-feed --only identityprovider actions`.
 
-**Proxy:** Python übernimmt den in Windows eingetragenen Proxy automatisch.
-Verlangt der Proxy eine Anmeldung (Fehler 407), die Zugangsdaten einmalig in der
-Windows-Anmeldeinformationsverwaltung hinterlegen. Das Passwort wird verdeckt
-abgefragt und verschlüsselt an dein Windows-Konto gebunden gespeichert:
+**Netzwerk und Proxy:** Unter Windows nutzt dvpkg WinHTTP, dieselbe
+Windows-Komponente wie der offizielle d.velop-Loader. Der Proxy wird damit wie
+im Browser gefunden (feste Einstellung, „automatisch erkennen“/WPAD oder
+PAC-Skript), und die Anmeldung am Proxy läuft über dein Windows-Konto
+(Negotiate/NTLM), ohne Passwort.
+
+Diagnose, wenn etwas nicht geht:
+
+```bat
+dvpkg netcheck
+```
+
+zeigt die gefundenen Proxy-Einstellungen, den Proxy für das Repository und
+testet den Abruf.
+
+Nur falls der Proxy eine Anmeldung mit Benutzer/Passwort (Basic) verlangt:
+Zugangsdaten einmalig in der Windows-Anmeldeinformationsverwaltung hinterlegen.
+Das Passwort wird verdeckt abgefragt und verschlüsselt gespeichert:
 
 ```bat
 cmdkey /generic:dvpkg-proxy /user:DOMAIN\benutzername /pass
 ```
 
-dvpkg liest den Eintrag `dvpkg-proxy` bei jedem Lauf selbst aus. Prüfen mit
-`cmdkey /list:dvpkg-proxy`, entfernen mit `cmdkey /delete:dvpkg-proxy`.
-Anderer Eintragsname: Umgebungsvariable `DVPKG_PROXY_CRED`.
+Prüfen mit `cmdkey /list:dvpkg-proxy`, entfernen mit `cmdkey /delete:dvpkg-proxy`.
 
-Das funktioniert für Proxys mit Basic-Anmeldung. Meldet der Proxy nur per
-NTLM/Kerberos an, hilft ein lokaler Vermittler wie `px`.
-
-Ist der Proxy nur über ein PAC-Skript konfiguriert, findet Python ihn nicht.
-Dann Proxy-Adresse ohne Passwort setzen: `set HTTPS_PROXY=http://proxy.firma.local:8080`.
+Ist `HTTPS_PROXY` gesetzt, nutzt dvpkg stattdessen diesen Proxy über Python
+selbst. Erzwingen lässt sich das Verfahren mit `DVPKG_BACKEND=winhttp` bzw.
+`DVPKG_BACKEND=urllib`.
 
 ## Release erstellen
 
