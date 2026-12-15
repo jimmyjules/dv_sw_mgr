@@ -14,10 +14,10 @@ Usage examples:
   dvpkg.py mirror -f annual_2026 -o /srv/dvelop-feed      # full local feed
   dvpkg.py diff -f annual_2026 -o /srv/dvelop-feed         # what changed upstream
 """
-import argparse, json, os, sys, urllib.parse, urllib.request, urllib.error
+import argparse, json, os, shutil, sys, urllib.parse, urllib.request, urllib.error
 
 BASE = os.environ.get("DVPKG_BASE", "https://repository.d-velop.de")
-UA = "dvpkg/0.4"
+UA = "dvpkg/0.5"
 # Name of the Windows Credential Manager entry holding the proxy login.
 # Create it once with:  cmdkey /generic:dvpkg-proxy /user:DOMAIN\name /pass
 CRED_TARGET = os.environ.get("DVPKG_PROXY_CRED", "dvpkg-proxy")
@@ -409,6 +409,157 @@ def download(feed, p, outdir):
     return True
 
 
+# --------------------------------------------------------------------------
+# Installed packages on a d.velop server
+# The software manager keeps its base path in HKLM\SOFTWARE\d.velop\dpi
+# (32-bit view: WOW6432Node), a local package index packages.json there,
+# and a .dpi\package.dc in every installed package folder.
+# --------------------------------------------------------------------------
+
+def registry_paths():
+    """Existing directories named in the d.velop dpi registry key (Windows only)."""
+    if os.name != "nt":
+        return []
+    import winreg
+    found = []
+    for hive in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
+        for sub in (r"SOFTWARE\d.velop\dpi", r"SOFTWARE\WOW6432Node\d.velop\dpi"):
+            for view in (winreg.KEY_WOW64_64KEY, winreg.KEY_WOW64_32KEY):
+                try:
+                    k = winreg.OpenKey(hive, sub, 0, winreg.KEY_READ | view)
+                except OSError:
+                    continue
+                with k:
+                    i = 0
+                    while True:
+                        try:
+                            name, val, typ = winreg.EnumValue(k, i)
+                        except OSError:
+                            break
+                        i += 1
+                        if isinstance(val, str) and os.path.isdir(val) and val not in found:
+                            found.append(val)
+    return found
+
+
+def _ver_key(v):
+    return [int(x) if x.isdigit() else x for x in str(v).replace("-", ".").split(".")]
+
+
+def _read_json(path):
+    for enc in ("utf-8-sig", "utf-16", "cp1252"):
+        try:
+            with open(path, encoding=enc) as f:
+                return json.load(f)
+        except (ValueError, UnicodeError):
+            continue
+        except OSError:
+            return None
+    return None
+
+
+def _entries(data):
+    """Yield (id, version) from a packages.json / package.dc structure."""
+    if isinstance(data, dict):
+        pk = data.get("Packages") or data.get("packages")
+        if isinstance(pk, list):
+            data = pk
+        else:
+            pid = data.get("id") or data.get("Id") or data.get("ID")
+            if pid:
+                yield str(pid), str(data.get("version") or data.get("Version") or "")
+            return
+    if isinstance(data, list):
+        for e in data:
+            if isinstance(e, dict) and (e.get("id") or e.get("Id")):
+                yield str(e.get("id") or e.get("Id")), str(e.get("version") or e.get("Version") or "")
+
+
+def find_installed(paths, verbose=False):
+    """Return ({id: version}, report lines) for d.velop installations under paths."""
+    found, notes = {}, []
+    for base in paths:
+        idx = os.path.join(base, "packages.json")
+        if os.path.isfile(idx):
+            n = 0
+            for pid, ver in _entries(_read_json(idx)):
+                found.setdefault(pid, ver)
+                n += 1
+            notes.append(f"{idx}: {n} Paket(e)")
+        # every installed package folder has .dpi\package.dc (search 3 levels deep)
+        base_depth = base.rstrip("\\/").count(os.sep)
+        for root, dirs, files in os.walk(base):
+            if root.count(os.sep) - base_depth >= 3:
+                dirs[:] = []
+            if ".dpi" in dirs:
+                dc = os.path.join(root, ".dpi", "package.dc")
+                if os.path.isfile(dc):
+                    ents = list(_entries(_read_json(dc)))
+                    pid, ver = ents[0] if ents else (os.path.basename(root), "")
+                    if pid not in found or (ver and not found[pid]):
+                        found[pid] = ver
+                    if verbose:
+                        notes.append(f"{dc}: {pid} {ver or '(Version unbekannt)'}")
+            dirs[:] = [d for d in dirs if d not in (".dpi", ".backup", ".trash", "node_modules")]
+    return found, notes
+
+
+def installed_ids(a, pkgs):
+    """Installed package ids that exist in the feed, case-insensitive."""
+    paths = a.path or registry_paths()
+    if not paths:
+        sys.exit("Keine d.velop-Installation gefunden. Pfad angeben, z. B.: --path D:\\d3  "
+                 "oder vom Arbeitsplatz aus: --path \\\\server\\d$\\d3")
+    found, notes = find_installed(paths, getattr(a, "verbose", False))
+    lower = {k.lower(): k for k in pkgs}
+    by_file = {os.path.splitext(p["package"])[0].lower(): k for k, p in pkgs.items()}
+    ids, unknown = {}, []
+    for pid, ver in found.items():
+        k = lower.get(pid.lower()) or by_file.get(pid.lower())
+        if k:
+            ids[k] = ver
+        else:
+            unknown.append(pid)
+    return ids, unknown, paths, notes
+
+
+def cmd_installed(a):
+    feed = feed_path(a.feed)
+    pkgs = index(feed)
+    ids, unknown, paths, notes = installed_ids(a, pkgs)
+    print("Gesucht in: " + ", ".join(paths))
+    for n in notes:
+        print("  " + n)
+    if not ids:
+        sys.exit("Keine installierten Pakete erkannt. Mit --verbose sieht man, was gefunden wurde.")
+    print(f"\n{'Paket':<28} {'installiert':<18} {feed:<18} Status")
+    upd = 0
+    for k in sorted(ids, key=str.lower):
+        have, avail = ids[k], pkgs[k]["version"]
+        if not have:
+            st = "?"
+        elif _ver_key(avail) > _ver_key(have):
+            st, upd = "Update verfügbar", upd + 1
+        else:
+            st = "aktuell"
+        print(f"{k:<28} {have or '-':<18} {avail:<18} {st}")
+    if unknown:
+        print(f"\nNicht im Kanal {feed}: " + ", ".join(sorted(unknown)))
+    total = sum(pkgs[k].get("packagesize", 0) for k in resolve(pkgs, list(ids)))
+    print(f"\n{len(ids)} installiert, {upd} mit Update. Download inkl. Abhängigkeiten: {total/1e9:.1f} GB")
+    print(f"Laden:  dvpkg mirror -f {feed} -o ORDNER --installed" + (f" --path {paths[0]}" if a.path else ""))
+
+
+def selected_ids(a, pkgs):
+    """ids from --only / positional ids, plus --installed."""
+    ids = list(getattr(a, "only", None) or getattr(a, "ids", None) or [])
+    if getattr(a, "installed", False):
+        inst, unknown, paths, _ = installed_ids(a, pkgs)
+        print(f"Installiert erkannt ({', '.join(paths)}): {len(inst)} Paket(e)")
+        ids += [i for i in inst if i not in ids]
+    return ids
+
+
 def cmd_netcheck(a):
     global _WINHTTP
     print(f"Python {sys.version.split()[0]} auf {sys.platform}")
@@ -448,7 +599,10 @@ def cmd_info(a):
 def cmd_download(a):
     feed = feed_path(a.feed)
     pkgs = index(feed)
-    ids = resolve(pkgs, a.ids) if a.deps else a.ids
+    roots = selected_ids(a, pkgs)
+    if not roots:
+        sys.exit("Keine Pakete angegeben (Paket-IDs oder --installed).")
+    ids = resolve(pkgs, roots) if a.deps else roots
     for i in ids:
         if i not in pkgs:
             print(f"! {i} not found", file=sys.stderr)
@@ -462,7 +616,15 @@ def cmd_mirror(a):
     os.makedirs(a.out, exist_ok=True)
     raw = fetch(f"{BASE}/{feed}/packages.json")
     pkgs = {p["id"]: p for p in json.loads(raw)["Packages"]}
-    ids = resolve(pkgs, a.only) if a.only else sorted(pkgs)
+    roots = selected_ids(a, pkgs)
+    ids = resolve(pkgs, roots) if roots else sorted(pkgs)
+    todo = [i for i in ids if not is_current(pkgs[i], os.path.join(a.out, pkgs[i]["package"]))]
+    need = sum(pkgs[i].get("packagesize", 0) for i in todo)
+    total = sum(pkgs[i].get("packagesize", 0) for i in ids)
+    print(f"{feed}: {len(ids)} Pakete ({total/1e9:.1f} GB), davon zu laden: {len(todo)} ({need/1e9:.1f} GB)")
+    free = shutil.disk_usage(a.out).free
+    if need > free:
+        sys.exit(f"Nicht genug Platz in {a.out}: frei {free/1e9:.1f} GB, benötigt {need/1e9:.1f} GB")
     changed = 0
     for i in ids:
         p = pkgs[i]
@@ -482,7 +644,7 @@ def cmd_mirror(a):
             pass
     with open(os.path.join(a.out, "packages.json"), "wb") as f:  # write index last
         f.write(raw)
-    print(f"{changed} package(s) updated in {a.out}")
+    print(f"Fertig: {changed} Paket(e) neu geladen, Spiegel in {a.out}")
 
 
 def cmd_diff(a):
@@ -503,19 +665,146 @@ def cmd_diff(a):
             print(f"~ {i:<32} {l['version']} -> {u['version']}")
 
 
+HELP = r"""
+dvpkg - Pakete aus dem d.velop-Repository laden, ohne d.velop Software Manager
+
+BEFEHLE
+  feeds       Release-Kanäle anzeigen (annual_2026, annual_2025, current)
+  list        Pakete eines Kanals auflisten, mit -g durchsuchen
+  info        Details zu Paketen: Beschreibung, Abhängigkeiten, Changelog
+  download    Einzelne Pakete laden, mit --deps inklusive Abhängigkeiten
+  mirror      Kompletten Kanal (oder Auswahl) als Offline-Paket spiegeln
+  installed   Installierte Pakete dieses d.velop-Servers ermitteln und vergleichen
+  diff        Zeigen, was upstream neu ist gegenüber einem lokalen Spiegel
+  netcheck    Proxy-Erkennung anzeigen und Verbindung testen
+  help        Diese Hilfe; "dvpkg help BEFEHL" zeigt Details zu einem Befehl
+
+HÄUFIGE AUFGABEN
+  Paket suchen:
+    dvpkg list -f annual_2026 -g invoice
+  Paket mit allen Abhängigkeiten laden:
+    dvpkg download -f annual_2026 einvoiceconverter --deps -o C:\ddp
+  Komplettes Offline-Paket eines Kanals (ca. 13 GB):
+    dvpkg mirror -f annual_2026 -o D:\dvelop\annual_2026
+  Nur das spiegeln, was auf dem d.velop-Server installiert ist:
+    dvpkg installed -f annual_2026
+    dvpkg mirror -f annual_2026 -o D:\dvelop\annual_2026 --installed
+  Nur ausgewählte Pakete spiegeln:
+    dvpkg mirror -f annual_2026 -o D:\dvelop\annual_2026 --only einvoiceconverter identityprovider
+  Prüfen, was es Neues gibt, dann Spiegel aktualisieren:
+    dvpkg diff   -f annual_2026 -o D:\dvelop\annual_2026
+    dvpkg mirror -f annual_2026 -o D:\dvelop\annual_2026
+
+KANAL (-f)
+  annual_2026, annual_2025, current (Standard) - oder die IDs aus "dvpkg feeds".
+
+HINWEISE
+  * Vorhandene Dateien mit passender Größe werden übersprungen. Abgebrochene
+    Downloads einfach neu starten, es geht beim fehlenden Paket weiter.
+  * Installiert wird weiterhin mit dem offiziellen d.velop-Setup.
+  * Unter Windows wird der Proxy wie im Browser gefunden (WinHTTP). Verlangt
+    der Proxy Benutzer/Passwort:  cmdkey /generic:dvpkg-proxy /user:DOMAIN\name /pass
+
+UMGEBUNGSVARIABLEN
+  DV_SERIAL          Seriennummer, wird wie beim Original-Loader mitgeschickt
+  HTTPS_PROXY        Proxy fest vorgeben (dann ohne automatische Erkennung)
+  DVPKG_BACKEND      winhttp oder urllib erzwingen
+  DVPKG_PROXY_CRED   Name des Eintrags in der Anmeldeinformationsverwaltung
+  DVPKG_BASE         Anderes Repository (Standard: https://repository.d-velop.de)
+
+Doku: README.md im Projekt bzw. im Release-Zip.
+"""
+
+CMD_HELP = {
+    "feeds": ("Release-Kanäle anzeigen", "  dvpkg feeds"),
+    "netcheck": ("Proxy-Erkennung anzeigen und Verbindung zum Repository testen", "  dvpkg netcheck"),
+    "list": ("Pakete eines Kanals auflisten: ID, Version, Größe, Name.\n"
+             "Mit -g wird in ID und Name gesucht (Groß-/Kleinschreibung egal).",
+             "  dvpkg list -f annual_2026\n  dvpkg list -f annual_2026 -g invoice\n  dvpkg list -f annual_2026 | more"),
+    "info": ("Alle Angaben zu einem oder mehreren Paketen aus dem Paketindex.",
+             "  dvpkg info -f annual_2026 einvoiceconverter"),
+    "download": ("Einzelne Pakete (.ddp) laden. Mit --deps werden alle Abhängigkeiten\n"
+                 "rekursiv ergänzt. Vorhandene Dateien mit passender Größe werden übersprungen.",
+                 "  dvpkg download -f annual_2026 einvoiceconverter --deps -o C:\\ddp\n"
+                 "  dvpkg download -f annual_2026 java17 procmgr -o C:\\ddp"),
+    "mirror": ("Offline-Paket: spiegelt einen Kanal mit derselben Struktur wie auf dem\n"
+               "Server (Pakete, packages.json, products.json, Changelogs, EULA).\n"
+               "Ohne --only der komplette Kanal (annual_2026: 124 Pakete, ca. 13 GB).\n"
+               "Zeigt vorher, was noch zu laden ist, und prüft den freien Speicherplatz.\n"
+               "Erneut ausführen aktualisiert den Spiegel; nur Neues wird geladen.",
+               "  dvpkg mirror -f annual_2026 -o D:\\dvelop\\annual_2026\n"
+               "  dvpkg mirror -f annual_2026 -o D:\\dvelop\\annual_2026 --only einvoiceconverter\n"
+               "  dvpkg mirror -f annual_2026 -o D:\\dvelop\\annual_2026 --installed"),
+    "installed": ("Ermittelt die auf diesem d.velop-Server installierten Pakete und\n"
+                  "vergleicht sie mit dem Kanal. Den Installationsordner liest dvpkg aus der\n"
+                  "Registry (HKLM\\SOFTWARE\\d.velop\\dpi). Vom Arbeitsplatz aus den Ordner\n"
+                  "per --path angeben, z. B. als Freigabe \\\\server\\d$\\d3.",
+                  "  dvpkg installed -f annual_2026\n"
+                  "  dvpkg installed -f annual_2026 --path \\\\dvserver\\d$\\d3\n"
+                  "  dvpkg mirror -f annual_2026 -o D:\\dvelop\\annual_2026 --installed"),
+    "diff": ("Vergleicht den Kanal mit der packages.json eines lokalen Spiegels:\n"
+             "  + neu   - entfallen   ~ andere Version",
+             "  dvpkg diff -f annual_2026 -o D:\\dvelop\\annual_2026"),
+}
+
+
+_DE = {"usage: ": "Aufruf: ", "options": "Optionen", "positional arguments": "Argumente",
+       "show this help message and exit": "diese Hilfe anzeigen",
+       "the following arguments are required: %s": "fehlende Angabe: %s",
+       "invalid choice: %(value)r (choose from %(choices)s)": "unbekannter Befehl %(value)r (möglich: %(choices)s)",
+       "%(prog)s: error: %(message)s\n": "%(prog)s: Fehler: %(message)s\nHilfe: dvpkg help\n"}
+
+
 def main():
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    sp = ap.add_subparsers(dest="cmd", required=True)
-    sp.add_parser("feeds").set_defaults(fn=cmd_feeds)
-    sp.add_parser("netcheck", help="show proxy detection and test the connection").set_defaults(fn=cmd_netcheck)
-    s = sp.add_parser("list"); s.add_argument("-f", "--feed", default="current"); s.add_argument("-g", "--grep"); s.set_defaults(fn=cmd_list)
-    s = sp.add_parser("info"); s.add_argument("-f", "--feed", default="current"); s.add_argument("ids", nargs="+"); s.set_defaults(fn=cmd_info)
-    s = sp.add_parser("download"); s.add_argument("-f", "--feed", default="current"); s.add_argument("ids", nargs="+")
-    s.add_argument("--deps", action="store_true", help="include transitive dependencies"); s.add_argument("-o", "--out", default="."); s.set_defaults(fn=cmd_download)
-    s = sp.add_parser("mirror"); s.add_argument("-f", "--feed", default="current"); s.add_argument("-o", "--out", required=True)
-    s.add_argument("--only", nargs="*", help="mirror only these ids (+deps)"); s.set_defaults(fn=cmd_mirror)
-    s = sp.add_parser("diff"); s.add_argument("-f", "--feed", default="current"); s.add_argument("-o", "--out", required=True); s.set_defaults(fn=cmd_diff)
-    a = ap.parse_args()
+    argparse._ = lambda t: _DE.get(t, t)  # German argparse texts
+    argv = sys.argv[1:]
+    if not argv or argv[0] in ("/?", "-?", "-h", "--help", "help") and len(argv) == 1:
+        print(HELP.strip())
+        return
+    if argv[0] == "help":
+        argv = [argv[1], "-h"]
+    argv = ["-h" if x == "/?" else x for x in argv]
+
+    ap = argparse.ArgumentParser(prog="dvpkg", add_help=False)
+    sp = ap.add_subparsers(dest="cmd", required=True, metavar="BEFEHL")
+
+    def cmd(name, fn):
+        desc, ex = CMD_HELP[name]
+        s = sp.add_parser(name, description=desc, epilog="Beispiele:\n" + ex,
+                          formatter_class=argparse.RawDescriptionHelpFormatter)
+        s.set_defaults(fn=fn)
+        return s
+
+    def feed(s):
+        s.add_argument("-f", "--feed", default="current", metavar="KANAL",
+                       help="annual_2026, annual_2025 oder current (Standard: current)")
+
+    cmd("feeds", cmd_feeds)
+    cmd("netcheck", cmd_netcheck)
+    s = cmd("list", cmd_list); feed(s)
+    s.add_argument("-g", "--grep", metavar="TEXT", help="nur Pakete, deren ID oder Name TEXT enthält")
+    s = cmd("info", cmd_info); feed(s)
+    s.add_argument("ids", nargs="+", metavar="PAKET", help="Paket-ID(s), siehe 'list'")
+    def inst(s):
+        s.add_argument("--installed", action="store_true",
+                       help="installierte Pakete dieses Servers verwenden (siehe 'installed')")
+        s.add_argument("--path", action="append", metavar="ORDNER",
+                       help="d.velop-Installationsordner, falls nicht aus der Registry ermittelbar (mehrfach möglich)")
+
+    s = cmd("installed", cmd_installed); feed(s)
+    s.add_argument("--path", action="append", metavar="ORDNER",
+                   help="d.velop-Installationsordner (Standard: aus der Registry dieses Servers)")
+    s.add_argument("-v", "--verbose", action="store_true", help="jede gefundene package.dc anzeigen")
+    s = cmd("download", cmd_download); feed(s); inst(s)
+    s.add_argument("ids", nargs="*", metavar="PAKET", help="Paket-ID(s), siehe 'list'")
+    s.add_argument("--deps", action="store_true", help="Abhängigkeiten mitladen")
+    s.add_argument("-o", "--out", default=".", metavar="ORDNER", help="Zielordner (Standard: aktueller Ordner)")
+    s = cmd("mirror", cmd_mirror); feed(s); inst(s)
+    s.add_argument("-o", "--out", required=True, metavar="ORDNER", help="Zielordner des Spiegels")
+    s.add_argument("--only", nargs="*", metavar="PAKET", help="nur diese Pakete (plus Abhängigkeiten)")
+    s = cmd("diff", cmd_diff); feed(s)
+    s.add_argument("-o", "--out", required=True, metavar="ORDNER", help="Ordner des lokalen Spiegels")
+    a = ap.parse_args(argv)
     try:
         a.fn(a)
     except urllib.error.HTTPError as e:

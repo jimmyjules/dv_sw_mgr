@@ -54,6 +54,23 @@ dvpkg download -f annual_2026 identityprovider --deps -o C:\ddp
 dvpkg mirror -f annual_2026 -o D:\dvelop-feed --only identityprovider actions
 ```
 
+Vollständige Hilfe: `dvpkg help`, `dvpkg /?` oder `dvpkg help BEFEHL`.
+
+### Nur das laden, was installiert ist
+
+Auf dem d.velop-Server ausführen. dvpkg liest den Installationsordner aus der
+Registry (`HKLM\SOFTWARE\d.velop\dpi`) und erkennt die installierten Pakete am
+lokalen `packages.json` und an den `.dpi\package.dc`-Dateien der Paketordner:
+
+```bat
+dvpkg installed -f annual_2026
+dvpkg mirror -f annual_2026 -o D:\dvelop\annual_2026 --installed
+```
+
+`installed` zeigt pro Paket installierte und verfügbare Version. `--installed`
+funktioniert auch bei `download`. Vom Arbeitsplatz aus den Ordner angeben:
+`--path \\server\d$\d3`. Mit `-v` sieht man jede gefundene Datei.
+
 `dvpkg.cmd` startet `dvpkg.py` mit dem `py`-Launcher oder `python.exe`.
 Für die Aufgabenplanung: Programm `C:\Pfad\dvpkg.cmd`, Argumente z. B.
 `mirror -f annual_2026 -o D:\dvelop-feed --only identityprovider actions`.
